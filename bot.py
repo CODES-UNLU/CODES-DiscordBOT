@@ -22,7 +22,20 @@ logging.basicConfig(
 )
 logger = logging.getLogger("codes-discord-bot")
 
-STUDENTS_FILE = Path("data/students.json")
+BASE_DIR = Path(__file__).parent.resolve()
+
+
+def resolve_path(p: Path | str) -> Path:
+    path = Path(p)
+    if path.is_absolute():
+        return path
+    if path.exists():
+        return path
+    return BASE_DIR / path
+
+
+STUDENTS_FILE = resolve_path("data/students.json")
+
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +66,7 @@ class Config:
         if not token:
             raise ValueError("Falta DISCORD_TOKEN en variables de entorno (o archivo .env)")
 
-        config_path = Path("config.json")
+        config_path = resolve_path("config.json")
         if not config_path.exists():
             raise FileNotFoundError("Falta config.json. Copia config.example.json a config.json y completalo.")
 
@@ -96,7 +109,7 @@ class Config:
             request_timeout_seconds=max(5, int(data.get("REQUEST_TIMEOUT_SECONDS", 20))),
             poll_interval_hours=max(0.1, float(data.get("POLL_INTERVAL_HOURS", 12.0))),
             send_on_start=bool(data.get("SEND_ON_START", False)),
-            state_file=Path(data.get("STATE_FILE", "bot_state.json")),
+            state_file=resolve_path(data.get("STATE_FILE", "bot_state.json")),
             embed_color_hex=str(data.get("EMBED_COLOR_HEX", "#1F8B4C")).strip(),
         )
 
