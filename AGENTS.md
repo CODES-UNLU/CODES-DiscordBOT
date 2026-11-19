@@ -1,5 +1,7 @@
 # AGENTS.md
 
+- Usar obligatoriamente Conventional Commits escritos en español. Formato: `tipo(alcance opcional): descripción breve en español`; tipos comunes: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `perf`, `build` y `ci`.
+
 - Ejecutar desde la raíz: `python bot.py` (o `python3 bot.py` si `python` no apunta a Python 3). Requiere Python 3.10+; el Dockerfile usa Python 3.14.
 - Preparar entorno: `python -m venv .venv`, activar el entorno y luego `pip install -r requirements.txt`. En Linux/WSL: `source .venv/bin/activate`.
 - Crear `.env` desde `.env.example` y `config.json` desde `config.example.json`; ambos son obligatorios. `.env` debe contener `DISCORD_TOKEN`; `config.json` contiene IDs reales del servidor y no debe publicarse ni reemplazarse con datos de ejemplo.
