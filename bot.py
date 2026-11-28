@@ -5,10 +5,10 @@ import json
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 import discord
@@ -23,6 +23,14 @@ logging.basicConfig(
 logger = logging.getLogger("codes-discord-bot")
 
 BASE_DIR = Path(__file__).parent.resolve()
+
+# Argentina no usa horario de verano: UTC-3 fijo evita depender de tzdata en la imagen.
+ARGENTINA_TZ = timezone(timedelta(hours=-3))
+
+# Discord corta la descripción de un embed en 4096 caracteres.
+EMBED_DESCRIPTION_LIMIT = 4096
+MAX_EVENTS_IN_EMBED = 10
+EMBED_FOOTER = "⎯⎯  Centro de Estudiantes Codes++  •  Licenciatura en Sistemas  ⎯⎯"
 
 
 def resolve_path(p: Path | str) -> Path:
@@ -101,7 +109,7 @@ class Config:
             student_role_id=int(student_role_raw),
             sede_roles=sede_roles,
             endpoint_url=endpoint_url,
-            endpoint_limit=max(1, min(int(data.get("ENDPOINT_LIMIT", 5)), 20)),
+            endpoint_limit=max(1, min(int(data.get("ENDPOINT_LIMIT", 5)), MAX_EVENTS_IN_EMBED)),
             request_timeout_seconds=max(5, int(data.get("REQUEST_TIMEOUT_SECONDS", 20))),
             poll_interval_hours=max(0.1, float(data.get("POLL_INTERVAL_HOURS", 12.0))),
             send_on_start=bool(data.get("SEND_ON_START", False)),
@@ -164,42 +172,110 @@ def format_event_date(value: Any) -> str:
         return date_raw
 
 
+def today_iso() -> str:
+    """Fecha de hoy en Argentina como YYYY-MM-DD."""
+    return datetime.now(ARGENTINA_TZ).strftime("%Y-%m-%d")
+
+
+def event_start(event: dict[str, Any]) -> str:
+    return str(event.get("startDate") or event.get("date") or "").strip()
+
+
+def event_end(event: dict[str, Any]) -> str:
+    return str(event.get("endDate") or event_start(event)).strip()
+
+
+def select_upcoming_events(payload: dict[str, Any], today: str, limit: int) -> list[dict[str, Any]]:
+    """Devuelve los eventos que no terminaron, ordenados por fecha de inicio.
+
+    El endpoint de la web es un JSON estático generado en cada deploy, así que
+    puede traer eventos que ya pasaron y no respeta `?limit=`: el filtro por
+    fecha y el recorte se hacen acá.
+    """
+    events = payload.get("events", [])
+    if not isinstance(events, list):
+        return []
+
+    upcoming = [
+        event for event in events
+        if isinstance(event, dict) and (not event_end(event) or event_end(event) >= today)
+    ]
+    upcoming.sort(key=lambda event: (event_start(event), event_end(event)))
+    return upcoming[:limit]
+
+
+def format_event_when(event: dict[str, Any]) -> str:
+    display = str(event.get("dateDisplay") or "").strip()
+    if display:
+        return display
+
+    start, end = event_start(event), event_end(event)
+    if not start:
+        return "-"
+    if end and end != start:
+        return f"{format_event_date(start)} al {format_event_date(end)}"
+    return format_event_date(start)
+
+
+def is_event_in_progress(event: dict[str, Any], today: str) -> bool:
+    start, end = event_start(event), event_end(event)
+    return bool(start) and start <= today <= end
+
+
 # ---------------------------------------------------------------------------
 # Embed builders
 # ---------------------------------------------------------------------------
 
-def build_events_embed(config: Config, payload: dict[str, Any]) -> discord.Embed:
-    events = payload.get("events", [])
-
+def build_events_embed(
+    config: Config,
+    events: list[dict[str, Any]],
+    today: str,
+    calendar_url: str | None = None,
+) -> discord.Embed:
     embed = discord.Embed(
         title="📅  Próximos eventos universitarios y del CODES",
+        url=calendar_url or None,
         color=safe_embed_color(config.embed_color_hex),
     )
 
-    embed.set_footer(text="⎯⎯  Centro de Estudiantes Codes++  •  Licenciatura en Sistemas  ⎯⎯")
+    embed.set_footer(text=EMBED_FOOTER)
 
-    if not isinstance(events, list) or not events:
-        embed.description = "\n> *No hay eventos próximos.*\n"
+    footer_lines: list[str] = []
+    if calendar_url:
+        footer_lines = [f"🔗  [Ver el calendario completo]({calendar_url})"]
+
+    if not events:
+        embed.description = "\n".join(["> *No hay eventos próximos.*", "", *footer_lines])
         return embed
 
     lines: list[str] = []
+    reserved = len("\n".join(footer_lines)) + 1
 
-    for idx, event in enumerate(events[:10], start=1):
-        title = truncate(str(event.get("title", "Sin título")), 80)
-        description = truncate(str(event.get("description", "")).strip(), 300)
-        date = format_event_date(event.get("date", "-"))
+    for idx, event in enumerate(events[:MAX_EVENTS_IN_EMBED], start=1):
+        title = truncate(str(event.get("title") or "Sin título"), 80)
+        description = truncate(str(event.get("description") or "").strip(), 300)
+        category = str(event.get("category") or "").strip()
+        when = format_event_when(event)
 
-        lines.append(f"### {idx}.  {title}")
+        block = [f"### {idx}.  {title}"]
 
-        if date and date != "-":
-            lines.append(f"> 🗓️  `{date}`")
+        if when and when != "-":
+            status = "  ·  🟢 **En curso**" if is_event_in_progress(event, today) else ""
+            block.append(f"> 🗓️  `{when}`{status}")
 
-        if description and description.lower() not in {"sin descripción", "sin descripcion", ""}:
-            lines.append(f"> {description}")
+        if category:
+            block.append(f"> 🏷️  {category}")
 
-        lines.append("")
+        if description and description.lower() not in {"sin descripción", "sin descripcion"}:
+            block.append(f"> {description}")
 
-    embed.description = "\n".join(lines)
+        block.append("")
+
+        if len("\n".join(lines + block)) + reserved > EMBED_DESCRIPTION_LIMIT:
+            break
+        lines.extend(block)
+
+    embed.description = "\n".join(lines + footer_lines)
 
     return embed
 
@@ -224,7 +300,7 @@ def build_sede_embed(config: Config) -> discord.Embed:
         lines.append(f"  •  {name}")
 
     embed.description = "\n".join(lines)
-    embed.set_footer(text="⎯⎯  Centro de Estudiantes Codes++  •  Licenciatura en Sistemas  ⎯⎯")
+    embed.set_footer(text=EMBED_FOOTER)
     return embed
 
 
@@ -262,7 +338,7 @@ def build_rules_embed(config: Config) -> discord.Embed:
     ]
 
     embed.description = "\n".join(lines)
-    embed.set_footer(text="⎯⎯  Centro de Estudiantes Codes++  •  Licenciatura en Sistemas  ⎯⎯")
+    embed.set_footer(text=EMBED_FOOTER)
     return embed
 
 
@@ -285,7 +361,7 @@ def build_verification_info_embed(config: Config) -> discord.Embed:
         "> pero es solo una sugerencia. La verificación por IP ayuda a mantener",
         "> segura la comunidad si alguien hace un mal uso del servidor. 🔥",
     ])
-    embed.set_footer(text="⎯⎯  Centro de Estudiantes Codes++  •  Licenciatura en Sistemas  ⎯⎯")
+    embed.set_footer(text=EMBED_FOOTER)
     return embed
 
 
@@ -401,6 +477,11 @@ async def clear_channel(channel: discord.TextChannel) -> None:
 
 class CalendarWatcherBot(discord.Client):
     def __init__(self, config: Config):
+        # El bot no usa canales de voz: se instala discord.py sin el extra `voice`
+        # (PyNaCl y davey), así que se silencian los avisos de voz no soportada.
+        discord.VoiceClient.warn_nacl = False
+        discord.VoiceClient.warn_dave = False
+
         intents = discord.Intents.default()
         intents.guilds = True
         intents.messages = True
@@ -446,8 +527,6 @@ class CalendarWatcherBot(discord.Client):
 
     def build_endpoint_url(self) -> str:
         parts = urlsplit(self.config.endpoint_url)
-        query = dict(parse_qsl(parts.query, keep_blank_values=True))
-        query["limit"] = str(self.config.endpoint_limit)
 
         hostname = (parts.hostname or "").lower()
         is_local_host = hostname in {"localhost", "127.0.0.1", "::1"}
@@ -461,7 +540,7 @@ class CalendarWatcherBot(discord.Client):
             )
             parts = parts._replace(scheme="http")
 
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+        return urlunsplit(parts)
 
     async def fetch_calendar_payload(self) -> dict[str, Any]:
         if not self.session:
@@ -471,14 +550,20 @@ class CalendarWatcherBot(discord.Client):
 
         async with self.session.get(url) as response:
             response.raise_for_status()
-            payload = await response.json()
+            # content_type=None: acepta el JSON aunque el servidor no mande application/json.
+            payload = await response.json(content_type=None)
             if not isinstance(payload, dict):
                 raise ValueError("Respuesta del endpoint invalida")
             return payload
 
     # -- Post updates --
 
-    async def post_update(self, payload: dict[str, Any]) -> None:
+    async def post_update(
+        self,
+        events: list[dict[str, Any]],
+        today: str,
+        calendar_url: str | None,
+    ) -> None:
         channel = self.get_channel(self.config.channel_id)
         if channel is None:
             channel = await self.fetch_channel(self.config.channel_id)
@@ -488,7 +573,7 @@ class CalendarWatcherBot(discord.Client):
 
         await clear_channel(channel)
 
-        embed = build_events_embed(self.config, payload)
+        embed = build_events_embed(self.config, events, today, calendar_url)
         await channel.send(embed=embed)
 
     # -- Verification info embed --
@@ -578,17 +663,27 @@ class CalendarWatcherBot(discord.Client):
         while not self.is_closed():
             try:
                 payload = await self.fetch_calendar_payload()
-                current_hash = stable_hash(payload)
+                today = today_iso()
+                events = select_upcoming_events(payload, today, self.config.endpoint_limit)
+                calendar_url = str(payload.get("calendarUrl") or "").strip() or None
+
+                # Se hashea solo lo que se publica (no `generatedAt`): así cada deploy de la
+                # web no fuerza una republicación, pero sí cuando un evento termina o empieza.
+                current_hash = stable_hash({
+                    "events": events,
+                    "in_progress": [is_event_in_progress(event, today) for event in events],
+                    "calendar_url": calendar_url,
+                })
 
                 has_changed = saved_hash is not None and current_hash != saved_hash
                 should_post_initial = first_iteration
 
                 if should_post_initial:
                     logger.info("Arranque detectado. Se limpia canal y se publica estado actual.")
-                    await self.post_update(payload)
+                    await self.post_update(events, today, calendar_url)
                 elif has_changed:
                     logger.info("Cambio detectado. Se actualiza canal.")
-                    await self.post_update(payload)
+                    await self.post_update(events, today, calendar_url)
                 else:
                     logger.info("Sin cambios en el endpoint.")
 

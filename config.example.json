@@ -7,7 +7,7 @@
   "SEDE_ROLES": {
     "Nombre Sede": "role_id"
   },
-  "ENDPOINT_URL": "https://www.codesunlu.tech/api/upcoming-events",
+  "ENDPOINT_URL": "https://codesunlu.com.ar/api/upcoming-events.json",
   "ENDPOINT_LIMIT": 5,
   "REQUEST_TIMEOUT_SECONDS": 20,
   "POLL_INTERVAL_HOURS": 12,

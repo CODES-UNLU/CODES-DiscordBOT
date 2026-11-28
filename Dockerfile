@@ -1,10 +1,7 @@
 FROM python:3.14-slim
 
-# Instalar dependencias del sistema necesarias para compilar paquetes si es necesario (ej. PyNaCl)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
+# Todas las dependencias tienen wheels precompilados para Python 3.14 (x86_64 y
+# arm64), así que no hace falta instalar compiladores en la imagen.
 WORKDIR /app
 
 # Copiar e instalar las dependencias de Python
