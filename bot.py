@@ -477,6 +477,11 @@ async def clear_channel(channel: discord.TextChannel) -> None:
 
 class CalendarWatcherBot(discord.Client):
     def __init__(self, config: Config):
+        # El bot no usa canales de voz: se instala discord.py sin el extra `voice`
+        # (PyNaCl y davey), así que se silencian los avisos de voz no soportada.
+        discord.VoiceClient.warn_nacl = False
+        discord.VoiceClient.warn_dave = False
+
         intents = discord.Intents.default()
         intents.guilds = True
         intents.messages = True
