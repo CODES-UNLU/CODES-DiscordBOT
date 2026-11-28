@@ -30,7 +30,12 @@ ARGENTINA_TZ = timezone(timedelta(hours=-3))
 # Discord corta la descripción de un embed en 4096 caracteres.
 EMBED_DESCRIPTION_LIMIT = 4096
 MAX_EVENTS_IN_EMBED = 10
-EMBED_FOOTER = "⎯⎯  Centro de Estudiantes Codes++  •  Licenciatura en Sistemas  ⎯⎯"
+BRAND_COLOR = discord.Color(0x39C0C3)
+BRAND_FOOTER = "Centro Organizado de Estudiantes de Sistemas • UNLu"
+BRAND_LOGO_URL = (
+    "https://raw.githubusercontent.com/CODES-UNLU/Identidad-CODES/main/"
+    "png/logo-oscuro-1024.png"
+)
 
 
 def resolve_path(p: Path | str) -> Path:
@@ -53,6 +58,7 @@ class Config:
     sede_channel_id: int
     rules_channel_id: int
     verify_info_channel_id: int
+    welcome_channel_id: int | None
     student_role_id: int
     sede_roles: dict[str, int]
     endpoint_url: str
@@ -61,7 +67,6 @@ class Config:
     poll_interval_hours: float
     send_on_start: bool
     state_file: Path
-    embed_color_hex: str
 
 
     @staticmethod
@@ -81,6 +86,7 @@ class Config:
         sede_channel_raw = str(data.get("SEDE_CHANNEL_ID", "")).strip()
         rules_channel_raw = str(data.get("RULES_CHANNEL_ID", "")).strip()
         verify_info_raw = str(data.get("VERIFY_INFO_CHANNEL_ID", "")).strip()
+        welcome_channel_raw = str(data.get("WELCOME_CHANNEL_ID", "")).strip()
         student_role_raw = str(data.get("STUDENT_ROLE_ID", "")).strip()
         endpoint_url = str(data.get("ENDPOINT_URL", "")).strip()
 
@@ -92,6 +98,8 @@ class Config:
             raise ValueError("RULES_CHANNEL_ID en config.json debe ser un numero valido")
         if not verify_info_raw.isdigit():
             raise ValueError("VERIFY_INFO_CHANNEL_ID en config.json debe ser un numero valido")
+        if welcome_channel_raw and not welcome_channel_raw.isdigit():
+            raise ValueError("WELCOME_CHANNEL_ID en config.json debe ser un numero valido")
         if not student_role_raw.isdigit():
             raise ValueError("STUDENT_ROLE_ID en config.json debe ser un numero valido")
         if not endpoint_url:
@@ -106,6 +114,7 @@ class Config:
             sede_channel_id=int(sede_channel_raw),
             rules_channel_id=int(rules_channel_raw),
             verify_info_channel_id=int(verify_info_raw),
+            welcome_channel_id=int(welcome_channel_raw) if welcome_channel_raw else None,
             student_role_id=int(student_role_raw),
             sede_roles=sede_roles,
             endpoint_url=endpoint_url,
@@ -114,7 +123,6 @@ class Config:
             poll_interval_hours=max(0.1, float(data.get("POLL_INTERVAL_HOURS", 12.0))),
             send_on_start=bool(data.get("SEND_ON_START", False)),
             state_file=resolve_path(data.get("STATE_FILE", "bot_state.json")),
-            embed_color_hex=str(data.get("EMBED_COLOR_HEX", "#1F8B4C")).strip(),
         )
 
 
@@ -122,14 +130,12 @@ class Config:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def safe_embed_color(hex_color: str) -> discord.Color:
-    color = hex_color.strip().lstrip("#")
-    if len(color) != 6:
-        return discord.Color.blue()
-    try:
-        return discord.Color(int(color, 16))
-    except ValueError:
-        return discord.Color.blue()
+def apply_brand(embed: discord.Embed) -> discord.Embed:
+    """Aplica el color, logo y pie oficiales del CODES a todos los embeds."""
+    embed.color = BRAND_COLOR
+    embed.set_thumbnail(url=BRAND_LOGO_URL)
+    embed.set_footer(text=BRAND_FOOTER)
+    return embed
 
 
 def stable_hash(payload: dict[str, Any]) -> str:
@@ -235,10 +241,7 @@ def build_events_embed(
     embed = discord.Embed(
         title="📅  Próximos eventos universitarios y del CODES",
         url=calendar_url or None,
-        color=safe_embed_color(config.embed_color_hex),
     )
-
-    embed.set_footer(text=EMBED_FOOTER)
 
     footer_lines: list[str] = []
     if calendar_url:
@@ -246,7 +249,7 @@ def build_events_embed(
 
     if not events:
         embed.description = "\n".join(["> *No hay eventos próximos.*", "", *footer_lines])
-        return embed
+        return apply_brand(embed)
 
     lines: list[str] = []
     reserved = len("\n".join(footer_lines)) + 1
@@ -260,7 +263,7 @@ def build_events_embed(
         block = [f"### {idx}.  {title}"]
 
         if when and when != "-":
-            status = "  ·  🟢 **En curso**" if is_event_in_progress(event, today) else ""
+            status = "  ·  🟦 **En curso**" if is_event_in_progress(event, today) else ""
             block.append(f"> 🗓️  `{when}`{status}")
 
         if category:
@@ -277,13 +280,12 @@ def build_events_embed(
 
     embed.description = "\n".join(lines + footer_lines)
 
-    return embed
+    return apply_brand(embed)
 
 
 def build_sede_embed(config: Config) -> discord.Embed:
     embed = discord.Embed(
         title="📍  Seleccioná tu Sede / Centro Regional",
-        color=safe_embed_color(config.embed_color_hex),
     )
 
     lines = [
@@ -300,14 +302,12 @@ def build_sede_embed(config: Config) -> discord.Embed:
         lines.append(f"  •  {name}")
 
     embed.description = "\n".join(lines)
-    embed.set_footer(text=EMBED_FOOTER)
-    return embed
+    return apply_brand(embed)
 
 
 def build_rules_embed(config: Config) -> discord.Embed:
     embed = discord.Embed(
-        title="📜  Normas de la Comunidad — Codes++",
-        color=safe_embed_color(config.embed_color_hex),
+        title="📜  Normas de la Comunidad — CODES",
     )
 
     lines = [
@@ -327,7 +327,7 @@ def build_rules_embed(config: Config) -> discord.Embed:
         "",
         "### 4️⃣  Spam y Publicidad",
         "> Prohibido el spam de otros servidores, productos o servicios sin autorización",
-        "> previa del Centro de Estudiantes.",
+        "> previa del CODES.",
         "",
         "### 5️⃣  Identidad Real",
         "> Se recomienda usar tu **nombre real** para facilitar la comunicación",
@@ -338,14 +338,12 @@ def build_rules_embed(config: Config) -> discord.Embed:
     ]
 
     embed.description = "\n".join(lines)
-    embed.set_footer(text=EMBED_FOOTER)
-    return embed
+    return apply_brand(embed)
 
 
 def build_verification_info_embed(config: Config) -> discord.Embed:
     embed = discord.Embed(
-        title="🛡️  Información de ingreso — Codes++",
-        color=safe_embed_color(config.embed_color_hex),
+        title="🛡️  Información de ingreso — CODES",
     )
 
     embed.description = "\n".join([
@@ -361,8 +359,42 @@ def build_verification_info_embed(config: Config) -> discord.Embed:
         "> pero es solo una sugerencia. La verificación por IP ayuda a mantener",
         "> segura la comunidad si alguien hace un mal uso del servidor. 🔥",
     ])
-    embed.set_footer(text=EMBED_FOOTER)
-    return embed
+    return apply_brand(embed)
+
+
+def build_welcome_embed(config: Config, member: discord.Member) -> discord.Embed:
+    embed = discord.Embed(
+        title="🎓 Bienvenido/a a CODES",
+        description=(
+            f"¡Hola {member.mention}! 👋\n"
+            "Bienvenido/a al servidor oficial del **Centro Organizado de Estudiantes "
+            "de Sistemas de la UNLu (CODES)**.\n"
+            "Este es tu espacio para informarte, participar y crecer junto a la comunidad."
+        ),
+    )
+    embed.add_field(
+        name="📌 ¿Qué encontrarás aquí?",
+        value="Noticias académicas, eventos, oportunidades laborales, ayuda en materias y un lugar para compartir con tus compañeros.",
+        inline=False,
+    )
+    embed.add_field(
+        name="📖 Normas básicas",
+        value=(
+            "Respeto, colaboración y participación activa.\n"
+            f"*(Lee el canal <#{config.rules_channel_id}> para más detalles).*"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="✅ ¿Cómo empezar?",
+        value=(
+            f"1. Dirígete al canal <#{config.rules_channel_id}> y presiona el botón ✅ para aceptar las normas.\n"
+            f"2. Luego ve al canal <#{config.sede_channel_id}> y selecciona tu sede.\n"
+            "3. ¡Listo! Ya podrás acceder a todos los canales del servidor."
+        ),
+        inline=False,
+    )
+    return apply_brand(embed)
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +554,31 @@ class CalendarWatcherBot(discord.Client):
         await self.post_verification_info()
         await self.post_rules_embed()
         await self.post_sede_selector()
+
+    async def on_member_join(self, member: discord.Member) -> None:
+        """Publica el embed de bienvenida cuando se une una persona."""
+        channel_id = self.config.welcome_channel_id
+        if channel_id is None:
+            logger.warning("WELCOME_CHANNEL_ID no está configurado; se omite la bienvenida.")
+            return
+
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(channel_id)
+            except discord.HTTPException:
+                logger.exception("No se pudo acceder al canal de bienvenida (WELCOME_CHANNEL_ID).")
+                return
+
+        if not isinstance(channel, discord.TextChannel):
+            logger.error("WELCOME_CHANNEL_ID no corresponde a un canal de texto.")
+            return
+        if channel.guild.id != member.guild.id:
+            logger.error("El miembro ingresó a otro servidor distinto al canal de bienvenida configurado.")
+            return
+
+        await channel.send(embed=build_welcome_embed(self.config, member))
+        logger.info("Mensaje de bienvenida publicado para %s (%s).", member, member.id)
 
     # -- Endpoint URL builder --
 

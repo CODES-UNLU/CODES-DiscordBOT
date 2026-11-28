@@ -31,10 +31,10 @@ pip install -r requirements.txt
 3. Copiar `config.example.json` a `config.json`
 4. Configurar las opciones en `config.json`. Algunas variables importantes:
    - `CHANNEL_ID`: id del canal de texto donde se publicara.
+   - `WELCOME_CHANNEL_ID`: id del canal de texto donde se enviarán las bienvenidas (vacío para desactivarlas).
    - `ENDPOINT_URL`: URL del endpoint GET (`https://codesunlu.com.ar/api/upcoming-events.json`).
    - `ENDPOINT_LIMIT`: cuántos eventos mostrar (`1` a `10`, default `5`).
    - `POLL_INTERVAL_HOURS`: cada cuantas horas consultar (default `12`).
-   - `EMBED_COLOR_HEX`: color del embed en formato `#RRGGBB`.
 
 Comportamiento de publicacion:
 
